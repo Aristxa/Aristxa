@@ -58,6 +58,8 @@ def readme():
 
 {pic("github", "My numbers on GitHub")}
 
+{pic("activity", "Everything I ship: all my contributions in the last 12 months, public and private repos, month by month")}
+
 {pic("city", CITY_ALT)}
 
 {plain_graphs()}

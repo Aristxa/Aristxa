@@ -254,7 +254,25 @@ def github_data():
     yu = gh_graphql('{user(login:"%s"){%s}}' % (USER, " ".join(parts)))["data"]["user"]
     years = [(y, yu[f"y{y}"]["contributionCalendar"]["totalContributions"],
               [w["contributionDays"] for w in yu[f"y{y}"]["contributionCalendar"]["weeks"]]) for y in range(now.year, since - 1, -1)]
-    return dict(total=cal["totalContributions"], weeks=weeks, active=sum(1 for n in days if n), streak=best,
+    months, mq = [], []
+    for k in range(11, -1, -1):
+        y, m = now.year, now.month - k
+        while m < 1:
+            y, m = y - 1, m + 12
+        ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+        end = now.strftime("%Y-%m-%dT%H:%M:%SZ") if k == 0 else (datetime(ny, nm, 1, tzinfo=timezone.utc).timestamp() - 1)
+        if k:
+            end = datetime.fromtimestamp(end, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        months.append((y, m))
+        mq.append(f'm{len(mq)}:contributionsCollection(from:"{y}-{m:02d}-01T00:00:00Z",to:"{end}")'
+                  '{restrictedContributionsCount contributionCalendar{totalContributions}}')
+    mu = gh_graphql('{user(login:"%s"){%s}}' % (USER, " ".join(mq)))["data"]["user"]
+    monthly = []
+    for i, (y, m) in enumerate(months):
+        cc = mu[f"m{i}"]
+        tot, priv = cc["contributionCalendar"]["totalContributions"], cc["restrictedContributionsCount"]
+        monthly.append((y, m, tot - priv, priv))
+    return dict(total=cal["totalContributions"], weeks=weeks, active=sum(1 for n in days if n), streak=best, monthly=monthly,
                 repos=u["repositories"]["totalCount"], stars=sum(r["stargazerCount"] for r in u["repositories"]["nodes"]),
                 since=u["createdAt"][:4], years=years)
 
@@ -288,6 +306,101 @@ def github(theme, d, phone=False):
     title = (f"On GitHub: {d['total']} contributions in the last year, {d['active']} days with commits, "
              f"a {d['streak']}-day longest streak, {d['repos']} public repositories, on GitHub since {d['since']}.")
     return svg(W, H, title, "".join(b))
+
+# ---------------------------------------------------------------- everything, public and private
+def activity(theme, d, phone=False):
+    """The whole year, private repos included: a total that rolls up like an odometer and
+    monthly bars that grow in, split into public and private. Private repos stay anonymous."""
+    c = THEMES[theme]
+    W = 480 if phone else 880
+    pad = 22
+    mon = d["monthly"]
+    pub, priv = sum(x[2] for x in mon), sum(x[3] for x in mon)
+    total = pub + priv
+    bw = W - 8
+    css = [f".bar{{transform-box:fill-box;transform-origin:50% 100%;animation:grow 1s cubic-bezier(.2,.8,.2,1) both}}"
+           f"@keyframes grow{{from{{transform:scaleY(0)}}to{{transform:scaleY(1)}}}}"
+           f".num{{opacity:0;animation:fade .5s ease-out both}}@keyframes fade{{to{{opacity:1}}}}"
+           f".scan{{animation:scan 7s cubic-bezier(.45,0,.55,1) 3.2s infinite both}}"]
+    b = []
+    b.append(T("EVERYTHING I SHIP", pad, 48, 26 if phone else 28, c["fg"], BLACK))
+    if not phone:
+        b.append(T("PUBLIC + PRIVATE REPOS · LAST 12 MONTHS", bw - pad, 45, 11, c["mute"], MONO, "end", track=0.6))
+    # the odometer
+    ns = 88 if phone else 104
+    digits = f"{total:,}"
+    dw = max(BLACK.width(str(k), ns) for k in range(10))
+    cap = ns * BLACK.cap
+    ox, base = pad, (82 if phone else 92) + cap
+    x = ox
+    defs = [f'<clipPath id="od"><rect x="{ox - 4}" y="{base - cap - 6:.1f}" width="{W}" height="{cap + 12:.1f}"/></clipPath>']
+    roll = []
+    step = cap * 1.5
+    for i, ch in enumerate(digits):
+        if not ch.isdigit():
+            roll.append(T(ch, x, base, ns, c["fg"], BLACK))
+            x += BLACK.width(ch, ns)
+            continue
+        n = int(ch)
+        # column holds 0..(10+n); it starts showing 0 and rolls until it shows n
+        col = "".join(T(str(k % 10), x + (dw - BLACK.width(str(k % 10), ns)) / 2, base + k * step, ns,
+                        c["accent"] if i == len(digits) - 1 else c["fg"], BLACK) for k in range(0, 10 + n + 1))
+        dist = (10 + n) * step
+        name = f"r{i}"
+        css.append(f".{name}{{animation:{name} {1.6 + 0.25 * i:.2f}s cubic-bezier(.15,.7,.2,1) .4s both}}"
+                   f"@keyframes {name}{{from{{transform:translateY(0)}}to{{transform:translateY(-{dist:.1f}px)}}}}")
+        roll.append(f'<g class="{name}">{col}</g>')
+        x += dw
+    b.append(f'<g clip-path="url(#od)">{"".join(roll)}</g>')
+    ty = base + 30
+    b.append(T("contributions in the last 12 months", ox, ty, 12, c["fg"], MONO))
+    sw = 10
+    b.append(f'<rect x="{ox}" y="{ty + 16}" width="{sw}" height="{sw}" fill="{c["fg"]}"/>')
+    b.append(T(f"{priv:,} in private repos", ox + sw + 8, ty + 25, 12, c["fg"], MONO))
+    b.append(f'<rect x="{ox}" y="{ty + 36}" width="{sw}" height="{sw}" fill="{c["accent"]}"/>')
+    b.append(T(f"{pub:,} in public repos", ox + sw + 8, ty + 45, 12, c["fg"], MONO))
+    if priv > pub:
+        b.append(T("Most of my work is client work,", ox, ty + 78, 13.5, c["mute"]))
+        b.append(T("so it lives in private repos.", ox, ty + 96, 13.5, c["mute"]))
+    left_end = ty + 106
+    # the bars
+    if phone:
+        cx0, cy0, cw, ch = pad, left_end + 30, bw - 2 * pad, 180
+    else:
+        cx0, cy0, cw, ch = 340, 78, bw - pad - 340, 190
+    peak = max((x[2] + x[3]) for x in mon) or 1
+    slot = cw / len(mon)
+    barw = slot * 0.62
+    b.append(f'<rect x="{cx0}" y="{cy0 + ch:.1f}" width="{cw:.1f}" height="1.2" fill="{c["rule"]}"/>')
+    for g in (0.5, 1.0):
+        gy = cy0 + ch - ch * g
+        b.append(f'<path d="M{cx0} {gy:.1f}H{cx0 + cw:.1f}" stroke="{c["empty"]}" stroke-width="1" stroke-dasharray="2 4"/>')
+        b.append(T(f"{round(peak * g):,}", cx0 + cw, gy - 5, 9.5, c["mute"], MONO, "end"))
+    for i, (y, m, pu, pr) in enumerate(mon):
+        bx = cx0 + i * slot + (slot - barw) / 2
+        hp = ch * pr / peak
+        hu = ch * pu / peak
+        delay = 0.5 + i * 0.09
+        if pr:
+            b.append(f'<rect class="bar" x="{bx:.1f}" y="{cy0 + ch - hp:.1f}" width="{barw:.1f}" height="{hp:.1f}" fill="{c["fg"]}" style="animation-delay:{delay:.2f}s"/>')
+        if pu:
+            b.append(f'<rect class="bar" x="{bx:.1f}" y="{cy0 + ch - hp - hu:.1f}" width="{barw:.1f}" height="{hu:.1f}" fill="{c["accent"]}" style="animation-delay:{delay + 0.35:.2f}s"/>')
+        if pu + pr:
+            b.append(T(f"{pu + pr}", bx + barw / 2, cy0 + ch - hp - hu - 6, 10, c["fg"], MONO, "middle",
+                       extra=f' class="num" style="animation-delay:{delay + 0.8:.2f}s"'))
+        lab = date(y, m, 1).strftime("%b").upper()
+        b.append(T(lab, bx + barw / 2, cy0 + ch + 17, 9.5 if phone else 10, c["mute"], MONO, "middle"))
+    # a light that keeps sweeping across the months
+    css.append(f"@keyframes scan{{from{{transform:translateX(0)}}to{{transform:translateX({cw - 24:.0f}px)}}}}")
+    defs.append(f'<linearGradient id="lg" x1="0" x2="1"><stop offset="0" stop-color="{c["accent"]}" stop-opacity="0"/>'
+                f'<stop offset=".5" stop-color="{c["accent"]}" stop-opacity=".22"/><stop offset="1" stop-color="{c["accent"]}" stop-opacity="0"/></linearGradient>')
+    b.append(f'<rect class="scan" x="{cx0}" y="{cy0 - 6}" width="24" height="{ch + 6}" fill="url(#lg)"/>')
+    H = round(max(left_end, cy0 + ch + 26) + 22 + 8)
+    b.insert(0, box(c, 0.75, 0.75, bw, H - 8))
+    b.insert(1, f'<defs>{"".join(defs)}</defs>')
+    title = (f"Everything I ship: {total:,} contributions in the last 12 months, {priv:,} of them in private repos "
+             f"and {pub:,} in public ones, shown month by month.")
+    return svg(W, H, title, "".join(b), "".join(css))
 
 # ---------------------------------------------------------------- the city
 def level(n):
@@ -618,6 +731,7 @@ def main():
             put = lambda name, s: (OUT / f"{name}{tag}.svg").write_text(s, encoding="utf-8")
             put("hero", hero(theme, phone))
             put("github", github(theme, d, phone))
+            put("activity", activity(theme, d, phone))
             put("city", city(theme, d["weeks"], d["total"], phone))
             put("graph-12m", graph(theme, d["weeks"], "LAST 12 MONTHS", d["total"], phone))
             for y, n, wks in d["years"]:
