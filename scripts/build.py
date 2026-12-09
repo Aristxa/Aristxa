@@ -243,9 +243,20 @@ def github_data():
     for n in days:
         run = run + 1 if n else 0
         best = max(best, run)
+    # every calendar year since the account was made, for the plain graphs
+    now = datetime.now(timezone.utc)
+    since = int(u["createdAt"][:4])
+    parts = []
+    for y in range(now.year, since - 1, -1):
+        end = now.strftime("%Y-%m-%dT%H:%M:%SZ") if y == now.year else f"{y}-12-31T23:59:59Z"
+        parts.append(f'y{y}:contributionsCollection(from:"{y}-01-01T00:00:00Z",to:"{end}")'
+                     '{contributionCalendar{totalContributions weeks{contributionDays{date contributionCount weekday}}}}')
+    yu = gh_graphql('{user(login:"%s"){%s}}' % (USER, " ".join(parts)))["data"]["user"]
+    years = [(y, yu[f"y{y}"]["contributionCalendar"]["totalContributions"],
+              [w["contributionDays"] for w in yu[f"y{y}"]["contributionCalendar"]["weeks"]]) for y in range(now.year, since - 1, -1)]
     return dict(total=cal["totalContributions"], weeks=weeks, active=sum(1 for n in days if n), streak=best,
                 repos=u["repositories"]["totalCount"], stars=sum(r["stargazerCount"] for r in u["repositories"]["nodes"]),
-                since=u["createdAt"][:4])
+                since=u["createdAt"][:4], years=years)
 
 def github(theme, d, phone=False):
     c = THEMES[theme]
@@ -370,6 +381,56 @@ def city(theme, weeks, total, phone=False):
     span = "six months" if phone else "year"
     title = f"The last {span} of GitHub contributions drawn as a city: each block is a day, and small cars with sensor rays drive the streets. {total} contributions in the last year."
     return svg(W, H, title, "".join(b), "".join(style))
+
+# ---------------------------------------------------------------- the plain graph (for anyone who wants every day, no cars)
+def graph(theme, weeks, heading, total, phone=False):
+    c = THEMES[theme]
+    W = 480 if phone else 880
+    cell, gap = 11, 3
+    pitch = cell + gap
+    pad, labw = 22, 34
+    chunks = [weeks[:27], weeks[27:]] if phone and len(weeks) > 27 else [weeks]
+    block = 16 + 7 * pitch + 18
+    H = round(70 + len(chunks) * block + 40)
+    bw, bh = W - 8, H - 8
+    b = [box(c, 0.75, 0.75, bw, bh)]
+    b.append(T(heading, pad, 46, 24, c["fg"], BLACK))
+    word = "contribution" if total == 1 else "contributions"
+    b.append(T(f"{total:,} {word}".upper(), bw - pad, 44, 11, c["mute"], MONO, "end", track=0.6))
+    fills = [c["empty"], c["accent"], c["accent"], c["accent"], c["accent"]]
+    ops = [None, .35, .58, .8, 1]
+    def cellrect(x, y, lv, size=cell):
+        op = f' fill-opacity="{ops[lv]}"' if lv else ""
+        return f'<rect x="{x:.1f}" y="{y:.1f}" width="{size}" height="{size}" rx="2" fill="{fills[lv]}"{op}/>'
+    y0 = 70
+    for chunk in chunks:
+        ox = pad + labw
+        seen = None
+        for i, wk in enumerate(chunk):
+            m = date.fromisoformat(wk[0]["date"])
+            if m.strftime("%b") != seen:
+                if i < len(chunk) - 1 and (seen is not None or m.day <= 7 or i == 0):
+                    b.append(T(m.strftime("%b").upper(), ox + i * pitch, y0 + 8, 10, c["mute"], MONO, track=0.4))
+                seen = m.strftime("%b")
+        gy = y0 + 16
+        for j, name in ((1, "MON"), (3, "WED"), (5, "FRI")):
+            b.append(T(name, pad, gy + j * pitch + cell - 2, 9.5, c["mute"], MONO, track=0.4))
+        cells = []
+        for i, wk in enumerate(chunk):
+            for d in wk:
+                cells.append(cellrect(ox + i * pitch, gy + d["weekday"] * pitch, level(d["contributionCount"])))
+        b.append("".join(cells))
+        y0 += block
+    # the key
+    ky = H - 8 - 26
+    x = bw - pad - (5 * pitch - gap) - MONO.width("MORE", 10, 0.4) - 8
+    b.append(T("LESS", x - 8, ky + cell - 1.5, 10, c["mute"], MONO, "end", track=0.4))
+    for lv in range(5):
+        b.append(cellrect(x + lv * pitch, ky, lv))
+    b.append(T("MORE", x + 5 * pitch + 6, ky + cell - 1.5, 10, c["mute"], MONO, track=0.4))
+    b.append(T("ONE SQUARE A DAY", pad, ky + cell - 1.5, 10, c["mute"], MONO, track=0.4))
+    title = f"{heading.title()}: {total} {word} on GitHub, one square per day."
+    return svg(W, H, title, "".join(b))
 
 # ---------------------------------------------------------------- whoami
 WHO = [("cmd", "whoami"),
@@ -558,12 +619,17 @@ def main():
             put("hero", hero(theme, phone))
             put("github", github(theme, d, phone))
             put("city", city(theme, d["weeks"], d["total"], phone))
+            put("graph-12m", graph(theme, d["weeks"], "LAST 12 MONTHS", d["total"], phone))
+            for y, n, wks in d["years"]:
+                if n:
+                    put(f"graph-{y}", graph(theme, wks, str(y), n, phone))
             put("whoami", whoami(theme, phone))
             put("label-build", section(theme, "WHAT I BUILD", "4 PROJECTS · MORE ON ARISTEA.DEV", phone))
             for p in CARDS:
                 put(f"card-{p['id']}", card(theme, p, phone))
         for key, icon, name, handle in BADGES:
             (OUT / f"badge-{key}-{theme}.svg").write_text(badge(theme, icon, name, handle), encoding="utf-8")
+    (OUT / "graphs.json").write_text(json.dumps({"total": d["total"], "years": [[y, n] for y, n, _ in d["years"]]}), encoding="utf-8")
     total = 0
     for f in sorted(OUT.glob("*.svg")):
         total += f.stat().st_size

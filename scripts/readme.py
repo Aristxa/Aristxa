@@ -31,6 +31,20 @@ CITY_ALT = ("The last year of my GitHub contributions drawn as a city: each bloc
 WHO_ALT = ("whoami: Aristea, full-stack and data engineer in Tirana. Now at INSTAT and Novaris Labs, "
            "open to software, data and applied-AI roles.")
 
+def plain_graphs():
+    """The same activity as a plain graph, folded away, for anyone who wants every day without the cars."""
+    import json
+    meta = json.loads((ROOT / "assets" / "graphs.json").read_text(encoding="utf-8"))
+    total = meta["total"]
+    alt = f"Last 12 months: {total:,} contributions on GitHub, one square per day"
+    out = [f'<details><summary><b>Full activity, without the cars</b> · last 12 months: {total:,} contributions</summary>\n\n'
+           f'{pic("graph-12m", alt)}\n\n</details>']
+    for y, n in [(y, n) for y, n in meta["years"] if n]:  # an empty year is just an empty grid
+        word = "contribution" if n == 1 else "contributions"
+        alt = f"{y}: {n:,} {word} on GitHub, one square per day"
+        out.append(f'<details><summary>{y}: {n:,} {word}</summary>\n\n{pic(f"graph-{y}", alt)}\n\n</details>')
+    return "\n".join(out)
+
 def readme():
     cards = "\n".join(f'<a href="{u}">{pic("card-" + k, alt, width="49%")}</a>' for k, u, alt in CARDS)
     return f"""<a href="https://aristea.dev">{pic("hero", HERO_ALT)}</a>
@@ -45,6 +59,8 @@ def readme():
 {pic("github", "My numbers on GitHub")}
 
 {pic("city", CITY_ALT)}
+
+{plain_graphs()}
 
 {pic("whoami", WHO_ALT)}
 
