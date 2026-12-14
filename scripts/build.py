@@ -551,7 +551,7 @@ WHO = [("cmd", "whoami"),
        ("dim", "I build data pipelines, search that cites its sources, and websites businesses run on."),
        ("gap", ""),
        ("cmd", "cat now.txt"),
-       ("item", "intern in IT & Microdata at INSTAT, the Institute of Statistics"),
+       ("item", "co-founder & full-stack engineer at shporta.app"),
        ("item", "co-founder & full-stack developer at Novaris Labs"),
        ("item", "open to software, data and applied-AI roles"),
        ("gap", ""),
@@ -623,7 +623,7 @@ def whoami(theme, phone=False):
         y += lh
     b.insert(1, f'<defs>{"".join(defs)}</defs>')
     title = ("whoami: Aristea, full-stack and data engineer in Tirana, Albania. I build data pipelines, search that cites its sources, "
-             "and websites businesses run on. Now: intern in IT and Microdata at INSTAT; co-founder and full-stack developer at Novaris Labs; "
+             "and websites businesses run on. Now: co-founder and full-stack engineer at shporta.app; co-founder and full-stack developer at Novaris Labs; "
              "open to software, data and applied-AI roles. Stack: Python, SQL, TypeScript, React, Next.js, Three.js, Django, RAG, FAISS.")
     return svg(W, H, title, "".join(b), "".join(css))
 

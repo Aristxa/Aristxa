@@ -28,7 +28,7 @@ HERO_ALT = ("Hi, I'm Aristea. Full-stack and data engineer in Tirana: data pipel
             "and websites businesses run on. Open to software, data and applied-AI roles.")
 CITY_ALT = ("The last year of my GitHub contributions drawn as a city: each block is a day, "
             "and small cars with sensor rays drive the streets between them.")
-WHO_ALT = ("whoami: Aristea, full-stack and data engineer in Tirana. Now at INSTAT and Novaris Labs, "
+WHO_ALT = ("whoami: Aristea, full-stack and data engineer in Tirana. Now at shporta.app and Novaris Labs, "
            "open to software, data and applied-AI roles.")
 
 def plain_graphs():
